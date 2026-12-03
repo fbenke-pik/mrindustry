@@ -111,6 +111,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
   ## end HOTFIX: recent FE trends scale UE
 
   ## re-curve specific industry activity per unit GDP ----
+
   GDP <- calcOutput("GDP",
                     scenario = gdpPopScen,
                     average2020 = FALSE,
@@ -832,60 +833,63 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
                        'EWN', 'FRA', 'JPN', 'UKI', 'USA'),
             year.start = 2025,
             year.end   = 2060,
-            feh2_share_in_fega = 0.35),
+            max_feh2_share_in_fega = 0.35),
 
           expand_grid(
             region = c('IND', 'LAM', 'MEA', 'NEN', 'NES', 'OAS', 'REF', 'SSA'),
             year.start = 2030,
             year.end   = 2060,
-            feh2_share_in_fega = 0.35)
+            max_feh2_share_in_fega = 0.35)
         ),
 
         'region') %>%
       assert(not_na, everything()) %>%
       mutate(
-        feh2 = pmin(.data$feh2_share_in_fega,
-                    pmax(0.01,
-                           .data$feh2_share_in_fega
-                         * (.data$year - .data$year.start)
-                         / (.data$year.end - .data$year.start)))
-             * .data$fega,
+        # value between 1% and max share
+        share = pmin(.data$max_feh2_share_in_fega,
+                     pmax(1e-4,
+                          .data$max_feh2_share_in_fega * (.data$year - .data$year.start) / (.data$year.end - .data$year.start)
+                          )
+                     ),
+        # for years after 2020,
+        feh2 = ifelse(.data$year <= 2020, 0, .data$share * .data$fega),
         fega = .data$fega - .data$feh2) %>%
-      select(-'year.start', -'year.end', -'feh2_share_in_fega') %>%
+      select(-'year.start', -'year.end', -'max_feh2_share_in_fega', -'share') %>%
       pivot_longer(c("fega", "feh2"), names_to = "pf.fety",
                    values_to = "share") %>%
       unite("pf", c("pf.fety", "pf.subsector"), sep = "_")
   )
 
   feelhth_share_in_fuel <- 0.08
+
   # HTH_el shares grow linearly from 0.1 % to feelhth_share_in_fuel of all
-  # FE but feel from 2020 to 2050 and are constant afterwards
+  # FE but feel from 2025 to 2050 and are constant afterwards
   industry_subsectors_en_shares <- bind_rows(
-    # subsectors w/o HTH_el
+    # subsectors without high temperature heat electricity
     industry_subsectors_en_shares %>%
       filter(!.data$subsector %in% c("chemicals", "otherInd")),
 
-    # WLTH_el
+    # work and low temperature heat electricity
     industry_subsectors_en_shares %>%
       filter(.data$subsector %in% c("chemicals", "otherInd"),
              grepl("^feel", .data$pf)) %>%
       mutate(pf = sub("^feel_", "feelwlth_", .data$pf)),
 
-    # HTH_el based on share of fuels
+    # high temperature heat based on share of fuels
     industry_subsectors_en_shares %>%
       filter(.data$subsector %in% c("chemicals", "otherInd"),
              !grepl("^feel", .data$pf)) %>%
       mutate(pf = sub("(_[^_]+)$", "", .data$pf)) %>%
       group_by(!!!syms(setdiff(colnames(.), c("pf", "share")))) %>%
-      mutate(feelhth = pmin(feelhth_share_in_fuel,
-                            pmax(0.01,
-                                 feelhth_share_in_fuel
-                                 * (.data$year - 2020) / (2050 - 2020)))
-             * sum(.data$share),
-             share = .data$share
-             / sum(.data$share)
-             * (sum(.data$share) - .data$feelhth)) %>%
+      mutate(
+        fct =  pmin(feelhth_share_in_fuel,
+                    pmax(1e-4,
+                         feelhth_share_in_fuel
+                         * (.data$year - 2025) / (2050 - 2025))),
+        feelhth = ifelse(.data$year <= 2020, 0, .data$fct * sum(.data$share)),
+        share = .data$share / sum(.data$share) * (sum(.data$share) - .data$feelhth)) %>%
       ungroup() %>%
+      select(-"fct") %>%
       pivot_wider(names_from = "pf", values_from = "share") %>%
       pivot_longer(c(-"scenario", -"year", -"region", -"subsector"),
                    names_to = "pf", values_to = "share",
