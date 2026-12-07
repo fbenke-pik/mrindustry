@@ -1213,6 +1213,16 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     ungroup() %>%
     select('scenario', 'region', 'year', 'subsector', 'specific.energy')
 
+  ## undo correction for NEN primary steel for historical values ----
+  # bring back overwritten values for specific energy for NEN primary_steel historical
+  # values, so that Final Energy for historical values is not affected by the hotfix
+  industry_subsectors_specific_energy <- industry_subsectors_specific_energy_replaced %>%
+    interpolate_missing_periods_(
+      periods = list(year = seq(min(industry_subsectors_specific_energy_replaced$year),
+                                max(industry_subsectors_specific_energy_replaced$year))),
+      value = "specific.energy", expand.values = FALSE) %>%
+    overwrite(industry_subsectors_specific_energy, except = "specific.energy")
+
   # calculate Final Energy on country-level ----
 
   industry_subsectors_en <- inner_join(
