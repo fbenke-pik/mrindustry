@@ -22,12 +22,19 @@
 #'
 calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
 
+  # general setup ----
+
+  . <- NULL
+
   # The scenarios argument is currently only used to filter at the end.
-  ## Replace any calls to scenario groups such as "SSPs" and "SSP2IndiaDEAs", with calls to the individual scenarios.
+  # Replace any calls to scenario groups such as "SSPs" and "SSP2IndiaDEAs",
+  # with calls to the individual scenarios.
   scenarios <- mrdrivers::toolReplaceShortcuts(scenarios)
 
-  # Will ideally be replaced by direct usage of the "scenario" argument in the future. SSP2_NAV_all not included here
-  # on purpose (is only created by duplication of SSP2 at the end).
+  # Will ideally be replaced by direct usage of the "scenario" argument in the
+  # future. SSP2_NAV_all not included here on purpose (is only created by
+  # duplication of SSP2 at the end).
+
   remind_scenarios <- c(
     paste0("SSP", c(1:5, "2_lowEn", "2_highDemDEU", "2IndiaHigh", "2IndiaMedium")),
     paste0("SDP", c("", "_EI", "_RC", "_MC"))
@@ -46,7 +53,6 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
 
   remind_years <- seq(1995, 2150, 5)
 
-  # ---- Industry subsectors data and FE stubs ----
   region_mapping_21 <- toolGetMapping('regionmapping_21_EU11.csv', 'regional',
                                       where = 'mappingfolder') %>%
     as_tibble() %>%
@@ -61,7 +67,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     as_tibble() %>%
     select('scenario', region = 'region.1', fixing_year = 'value')
 
-  ## subsector activity projections ----
+  # calculate subsector activity projections ----
   industry_subsectors_ue <- mbind(
     calcOutput(
       type = "Industry_Value_Added",
@@ -84,7 +90,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
       supplementary = FALSE)
   )
 
-  # HOTFIX: recent FE trends scale UE ----
+  ## HOTFIX: recent FE trends scale UE ----
   # We correct 2025 industry UE to match the most recent global trends.
   # The following values are the actual 2023/2019 FE ratio divided by the projected 2025/2020 FE ratio.
   # We assume that the differences in development (real vs projected) are not due to other efficiency
@@ -430,11 +436,8 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     select("iso3c", "year", "scenario", pf = "subsector", "value") %>%
     as.magpie(spatial = 1, temporal = 2, datacol = 5)
 
-  ### per-capita projections ----
-  . <- NULL
-
-  ## subsector FE shares ----
-  ### get 1993-last_empirical_year industry FE ----
+  # calculate subsector FE shares ----
+  ## get 1993-last_empirical_year industry FE ----
 
   iea <- calcOutput("EnergyBalancesOutputToIndustry", aggregate = FALSE) %>%
     # convert to data frame
@@ -497,12 +500,10 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     select(-"feel_steel") %>%
     pivot_longer(matches("^fe.*"), names_to = "pf", values_drop_na = TRUE)
 
-  # can be removed once feelwlth is replaced by feel in all mappings for calcIO()
   industry_subsectors_en <- industry_subsectors_en %>%
     mutate(pf = sub("^feelwlth_", "feel_", .data$pf))
 
-
-  ### calculate 1993-last_empirical_year industry subsector FE shares ----
+  ## calculate 1993-last_empirical_year industry subsector FE shares ----
   industry_subsectors_en_shares <- industry_subsectors_en %>%
     mutate(subsector = sub("^[^_]+_", "", .data$pf),
            subsector = ifelse("steel" == .data$subsector, "steel_primary",
@@ -523,7 +524,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
 
   ieaETP <- readSource("IEA_ETP", "industry", convert = FALSE)
 
-  ### future subsector FE shares from IEA ETP 2017 ----
+  ## future subsector FE shares from IEA ETP 2017 ----
   IEA_ETP_Ind_FE_shares <- ieaETP[c("OECD", "Non-OECD"), , "RTS"] %>%
     # convert to data frame
     as.data.frame() %>%
@@ -762,7 +763,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
                                "time horizon extension.")) %>%
     ungroup()
 
-  ### combine historic and future industry FE shares ----
+  ## combine historic and future industry FE shares ----
   # until last_empirical_year, the historic FE share is used
   # after last_empirical_year, transition to IEA ETP shares by shifting weight in favor
   # of IEA ETP shares for years further in the future
@@ -813,7 +814,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     stop("industry_subsectors_en_shares don't add up to 1.")
   }
 
-  ### extend to H2 and HTH_el shares ----
+  ## extend to H2 and HTH_el shares ----
   # H2 shares grow linearly from 0.1 % to feh2_share_in_fega of fega from
   # 2025 to 2060 and are constant afterwards
   industry_subsectors_en_shares <- bind_rows(
@@ -845,7 +846,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
         'region') %>%
       assert(not_na, everything()) %>%
       mutate(
-        # value between 1% and max share
+        # value between 0.1% and max share
         share = pmin(.data$max_feh2_share_in_fega,
                      pmax(1e-4,
                           .data$max_feh2_share_in_fega * (.data$year - .data$year.start) / (.data$year.end - .data$year.start)
@@ -905,29 +906,72 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     stop("industry_subsectors_en_shares don't add up to 1.")
   }
 
-  ### calculate industry total FE level ----
-  # scale industry subsector total FE by subsector activity and exogenous
-  # energy efficiency gains
+  ## converge subsector en shares to global value ----
 
-  specific_FE_limits <- readSource(type = "industry_subsectors_specific",
-                                   subtype = "industry_specific_FE_limits",
-                                   convert = FALSE) %>%
-    madrat_mule()
+  # calculate global shares, weighted by subsector activity
+  industry_subsectors_en_shares_global <- industry_subsectors_en_shares %>%
+    inner_join(
+      industry_subsectors_ue %>%
+        as.data.frame() %>%
+        as_tibble() %>%
+        select(scenario = "Data1", iso3c = "Region", year = "Year",
+               pf = "Data2", level = "Value") %>%
+        character.data.frame() %>%
+        mutate(year = as.integer(as.character(.data$year))) %>%
+        extract("pf", "subsector", "^ue_(.*)$") %>%
+        inner_join(region_mapping_21, "iso3c") %>%
+        group_by(!!!syms(c("scenario", "region", "year", "subsector"))) %>%
+        summarise(level = sum(.data$level), .groups = "drop"),
 
-  industry_subsectors_specific_FE <- calcOutput(
-    type = "industry_subsectors_specific", subtype = "FE",
-    scenarios = c(getNames(x = industry_subsectors_ue, dim = 1),
-                  "SSP2_lowEn"),
-    regions = unique(region_mapping_21$region),
-    aggregate = FALSE
+      c("scenario", "region", "year", "subsector")
+    ) %>%
+    group_by(!!!syms(c("scenario", "year", "subsector", "pf"))) %>%
+    summarise(
+      share.global = sum(.data$share * .data$level) / sum(.data$level),
+      .groups = "drop_last") %>%
+    mutate(share.global = .data$share.global / sum(.data$share.global)) %>%
+    ungroup()
+
+  # converge
+
+  industry_subsectors_en_shares <- inner_join(
+    industry_subsectors_en_shares,
+    industry_subsectors_en_shares_global,
+
+    c("scenario", "year", "subsector", "pf")
   ) %>%
-    as.data.frame() %>%
-    as_tibble() %>%
-    select(scenario = "Data1", region = "Data2", subsector = "Data3",
-           name = "Data4", value = "Value") %>%
-    character.data.frame() %>%
-    pivot_wider()
+    left_join(fixing_year, by = c('scenario', 'region')) %>%
+    assert(not_na, 'fixing_year',
+           description = paste('missing fixing_year for scenario in industry',
+                               'FE convergence')) %>%
+    mutate(
+      # converge from fixing year until fixing year + 80 to 2100
+      foo = pmin(1, pmax(0, (.data$year - .data$fixing_year) / 80)),
+      share = (1 - .data$foo) * .data$share
+      # use minimum of regional and global share, so regions doing
+      # better than the average don't regress
+      + .data$foo       * pmin(.data$share, .data$share.global)) %>%
+    select(-"foo", -"share.global") %>%
+    # fill possible gaps in the time steps
+    interpolate_missing_periods_(
+      periods = list(year = remind_years),
+      value = "share",
+      expand.values = TRUE) %>%
+    group_by(!!!syms(c("scenario", "year", "region", "subsector"))) %>%
+    mutate(share = .data$share / sum(.data$share)) %>%
+    ungroup()
 
+  failed_share_sum <- industry_subsectors_en_shares %>%
+    group_by(!!!syms(c("scenario", "year", "region", "subsector"))) %>%
+    summarise(failed = abs(sum(.data$share) - 1) > 1e-15, .groups = "drop")
+
+  if (any(failed_share_sum$failed)) {
+    stop("industry_subsectors_en_shares don't add up to 1.")
+  }
+
+  # calculate specific energy ----
+
+  ## calculate historic specific energy (energy per unit of activity) ----
   industry_subsectors_specific_energy <- inner_join(
     industry_subsectors_en %>%
       mutate(subsector = sub("^[^_]+_", "", .data$pf),
@@ -940,7 +984,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
                scenario = unique(industry_subsectors_en_shares$scenario)
       ) %>%
       group_by(!!!syms(c("scenario", "region", "year", "subsector"))) %>%
-      summarise(value = sum(.data$value), .groups = "drop"),
+      summarise(energy = sum(.data$value), .groups = "drop"),
 
     # TODO: track down differences between SDP and SSP scenarios on historical data
     industry_subsectors_ue %>%
@@ -959,15 +1003,18 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
 
     c("scenario", "region", "year", "subsector")
   ) %>%
-    mutate(specific.energy = .data$value / .data$level,
+    mutate(specific.energy = .data$energy / .data$level,
            specific.energy = ifelse(is.finite(.data$specific.energy),
                                     .data$specific.energy, 0)) %>%
     select("scenario", "region", "year", "subsector", "specific.energy")
 
-  # HOTFIX: recent FE trends scale spec FE ----
-  # The hotfix "recent FE trends scale UE" above applies factors on UE to account for recent developments in FE not yet incorporated in the historical data we use.
-  # For steel in some regions, we rather assume that these recent changes are due to changed energy efficiency values.
-  # We therefore set the UE factors in these regions to 1, and apply the factors on energy intensity instead.
+  ## HOTFIX: recent FE trends scale spec FE ----
+  # The hotfix "recent FE trends scale UE" applies factors on UE to account for
+  # recent developments in FE not yet incorporated in the historical data we use.
+  # For steel in some regions, we rather assume that these recent changes are due
+  # to changed energy efficiency values.
+  # We therefore set the UE factors in these regions to 1, and apply the factors
+  # on energy intensity instead.
 
   if (toolGetIEAYear(ieaVersion = "default") == 2024) {
     factors <- tribble(
@@ -997,9 +1044,9 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
 
   # End Hotfix: recent FE trends scale spec FE
 
-  # replace absurdly high specific energy (e.g. primary steel NEN after IEA
-  # 2021 data update) with EUR averages (considered peer-countries to NEN –
-  # CHE, GRL, ISL, LIE, NOR, SJM).
+  ## replace absurdly high specific energy  ----
+  # (e.g. primary steel NEN after IEA 2021 data update) with EUR averages
+  # (considered peer-countries to NEN – CHE, GRL, ISL, LIE, NOR, SJM).
 
   industry_subsectors_specific_energy_eu_average <- industry_subsectors_specific_energy %>%
     filter("steel_primary" == .data$subsector,
@@ -1007,21 +1054,47 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     group_by(.data$scenario, .data$year, .data$subsector) %>%
     summarise(specific.energy = mean(.data$specific.energy), .groups = "drop")
 
-  industry_subsectors_specific_energy <- industry_subsectors_specific_energy %>%
-    filter(.data$subsector == "steel_primary", .data$specific.energy > 100, .data$region == "NEN") %>%
+  # save overwritten historic values so they can be used to undo the following corrections later
+  industry_subsectors_specific_energy_replaced <- industry_subsectors_specific_energy %>%
+    filter(.data$subsector == "steel_primary", .data$specific.energy > 100, .data$region == "NEN")
+
+  industry_subsectors_specific_energy <- industry_subsectors_specific_energy_replaced %>%
     select(-"specific.energy") %>%
     left_join(industry_subsectors_specific_energy_eu_average, c("scenario", "year", "subsector")) %>%
     overwrite(industry_subsectors_specific_energy, except = "specific.energy")
 
-  # extend time horizon
+  ## extrapolate specific energy into the future (constant values) ----
   industry_subsectors_specific_energy <-
     industry_subsectors_specific_energy %>%
     interpolate_missing_periods_(
       periods = list(year = unique(industry_subsectors_en_shares$year)),
       value = "specific.energy", expand.values = TRUE)
 
-  # correct lower-then-thermodynamic limit projections
-  # no longer relevant, as there are none
+  ## calculate industry total FE level ----
+  # scale industry subsector total FE by subsector activity and exogenous
+  # energy efficiency gains
+
+  specific_FE_limits <- readSource(type = "industry_subsectors_specific",
+                                   subtype = "industry_specific_FE_limits",
+                                   convert = FALSE) %>%
+    madrat_mule()
+
+  industry_subsectors_specific_FE <- calcOutput(
+    type = "industry_subsectors_specific", subtype = "FE",
+    scenarios = c(getNames(x = industry_subsectors_ue, dim = 1),
+                  "SSP2_lowEn"),
+    regions = unique(region_mapping_21$region),
+    aggregate = FALSE
+  ) %>%
+    as.data.frame() %>%
+    as_tibble() %>%
+    select(scenario = "Data1", region = "Data2", subsector = "Data3",
+           name = "Data4", value = "Value") %>%
+    character.data.frame() %>%
+    pivot_wider()
+
+  ## correct lower-then-thermodynamic limit projections ----
+  # (currently, there are none, so this section has no effect)
   too_low_projections <- industry_subsectors_specific_energy %>%
     left_join(
       specific_FE_limits %>%
@@ -1068,7 +1141,8 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     )
   }
 
-  #### decrease values by alpha p.a. ----
+  ## decrease values by alpha p.a. ----
+
   industry_subsectors_specific_energy <- industry_subsectors_specific_energy %>%
     # calculate default scenario values first
     filter('SSP2' == .data$scenario) %>% # TODO: define default scenario
@@ -1139,72 +1213,12 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     ungroup() %>%
     select('scenario', 'region', 'year', 'subsector', 'specific.energy')
 
-  ### converge subsector en shares to global value ----
-  # calculate global shares, weighted by subsector activity
-  industry_subsectors_en_shares_global <- industry_subsectors_en_shares %>%
-    inner_join(
-      industry_subsectors_ue %>%
-        as.data.frame() %>%
-        as_tibble() %>%
-        select(scenario = "Data1", iso3c = "Region", year = "Year",
-               pf = "Data2", level = "Value") %>%
-        character.data.frame() %>%
-        mutate(year = as.integer(as.character(.data$year))) %>%
-        extract("pf", "subsector", "^ue_(.*)$") %>%
-        inner_join(region_mapping_21, "iso3c") %>%
-        group_by(!!!syms(c("scenario", "region", "year", "subsector"))) %>%
-        summarise(level = sum(.data$level), .groups = "drop"),
-
-      c("scenario", "region", "year", "subsector")
-    ) %>%
-    group_by(!!!syms(c("scenario", "year", "subsector", "pf"))) %>%
-    summarise(
-      share.global = sum(.data$share * .data$level) / sum(.data$level),
-      .groups = "drop_last") %>%
-    mutate(share.global = .data$share.global / sum(.data$share.global)) %>%
-    ungroup()
-
-  # converge
-  industry_subsectors_en_shares <- inner_join(
-    industry_subsectors_en_shares,
-    industry_subsectors_en_shares_global,
-
-    c("scenario", "year", "subsector", "pf")
-  ) %>%
-    left_join(fixing_year, by = c('scenario', 'region')) %>%
-    assert(not_na, 'fixing_year',
-           description = paste('missing fixing_year for scenario in industry',
-                               'FE convergence')) %>%
-    mutate(
-      # converge from 2020 to 2100
-      foo = pmin(1, pmax(0, (.data$year - .data$fixing_year) / 80)),
-      share = (1 - .data$foo) * .data$share
-      # use minimum of regional and global share, so regions doing
-      # better than the average don't regress
-      + .data$foo       * pmin(.data$share, .data$share.global)) %>%
-    select(-"foo", -"share.global") %>%
-    # fill possible gaps in the time steps
-    interpolate_missing_periods_(
-      periods = list(year = remind_years),
-      value = "share",
-      expand.values = TRUE) %>%
-    group_by(!!!syms(c("scenario", "year", "region", "subsector"))) %>%
-    mutate(share = .data$share / sum(.data$share)) %>%
-    ungroup()
-
-  failed_share_sum <- industry_subsectors_en_shares %>%
-    group_by(!!!syms(c("scenario", "year", "region", "subsector"))) %>%
-    summarise(failed = abs(sum(.data$share) - 1) > 1e-15, .groups = "drop")
-
-  if (any(failed_share_sum$failed)) {
-    stop("industry_subsectors_en_shares don't add up to 1.")
-  }
+  # calculate Final Energy on country-level ----
 
   industry_subsectors_en <- inner_join(
     industry_subsectors_specific_energy %>%
       # expand regions to iso3c
-      full_join(region_mapping_21, by = "region",
-                relationship = 'many-to-many') %>%
+      full_join(region_mapping_21, by = "region",relationship = "many-to-many") %>%
       select(-"region"),
 
     industry_subsectors_ue %>%
@@ -1220,6 +1234,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
 
     c("scenario", "iso3c", "year", "subsector")
   ) %>%
+    # Final Energy = activity level * specific energy
     mutate(value = .data$level * .data$specific.energy) %>%
     select("scenario", "iso3c", "year", "subsector", "value") %>%
     assert(is.finite, "value") %>%
@@ -1232,6 +1247,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
       c("scenario", "iso3c", "year", "subsector")
     ) %>%
     group_by(!!!syms(c("scenario", "iso3c", "year", "subsector"))) %>%
+    # normalize by subsector share
     mutate(share = .data$share / sum(.data$share)) %>%
     ungroup() %>%
     mutate(value = .data$value * .data$share) %>%
@@ -1239,7 +1255,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     verify(expr = is.finite(.data$value),
            description = "Finite industry_subsectors_en values")
 
-  ### bespoke CHA electricity 2025 ----
+  ## bespoke CHA electricity 2025 ----
   # increase 2025 China industry electricity demand so that it matches
   # extrapolation of 2018-2022 IEA data. This increase is then kept constant
   # for all following time steps
@@ -1304,12 +1320,16 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
     industry_subsectors_ue[, remind_years, ]
   )
 
+  # prepare output ----
+
   # Add SSP2_NAV_all as duplicate of SSP2, if required.
-  if ("SSP2_NAV_all" %in% scenarios) remind <- mbind(remind, setItems(remind[, , "SSP2"], 3.1, "SSP2_NAV_all"))
+  if ("SSP2_NAV_all" %in% scenarios) {
+    remind <- mbind(remind, setItems(remind[, , "SSP2"], 3.1, "SSP2_NAV_all"))
+  }
+
   # Filter by scenario
   remind <-  mselect(remind, scenario = scenarios)
 
-  # ---- _ prepare output ----
   list(
     x = remind,
     weight = NULL,
