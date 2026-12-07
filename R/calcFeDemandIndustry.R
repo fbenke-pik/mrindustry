@@ -722,14 +722,12 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
                                         remind_years))),
       value = "share",
       expand.values = TRUE) %>%
-    inner_join( # TODO: check many-to-many
+    inner_join(
       toolGetMapping(name = "regionmappingOECD.csv",
                      type = "regional", where = "mappingfolder") %>%
         as_tibble() %>%
         select(iso3c = "CountryCode", region = "RegionCode"),
-
-      by = "region",
-      relationship = 'many-to-many'
+      by = "region"
     ) %>%
     select("scenario", "iso3c", period = "year", "pf", "subsector",
            "share") %>%
@@ -886,7 +884,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
         fct =  pmin(feelhth_share_in_fuel,
                     pmax(1e-4,
                          feelhth_share_in_fuel
-                         * (.data$year - 2025) / (2050 - 2025))),
+                         * (.data$year - 2020) / (2050 - 2020))),
         feelhth = ifelse(.data$year <= 2020, 0, .data$fct * sum(.data$share)),
         share = .data$share / sum(.data$share) * (sum(.data$share) - .data$feelhth)) %>%
       ungroup() %>%
@@ -1016,7 +1014,11 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
   # We therefore set the UE factors in these regions to 1, and apply the factors
   # on energy intensity instead.
 
+  # Note that this adjustment introduces inconsistencies with IEA energy balances
+  # in 2020 for items accounting for steel.
+
   if (toolGetIEAYear(ieaVersion = "default") == 2024) {
+
     factors <- tribble(
       ~region, ~subsector, ~factor,
       "IND", "steel_primary", 0.645292,
