@@ -846,7 +846,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
       mutate(
         # value between 0.1% and max share
         share = pmin(.data$max_feh2_share_in_fega,
-                     pmax(1e-4,
+                     pmax(1e-3,
                           .data$max_feh2_share_in_fega * (.data$year - .data$year.start) / (.data$year.end - .data$year.start)
                           )
                      ),
@@ -882,7 +882,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
       group_by(!!!syms(setdiff(colnames(.), c("pf", "share")))) %>%
       mutate(
         fct =  pmin(feelhth_share_in_fuel,
-                    pmax(1e-4,
+                    pmax(1e-3,
                          feelhth_share_in_fuel
                          * (.data$year - 2020) / (2050 - 2020))),
         feelhth = ifelse(.data$year <= 2020, 0, .data$fct * sum(.data$share)),
