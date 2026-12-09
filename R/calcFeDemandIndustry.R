@@ -1,21 +1,21 @@
 #' Calculates FE demand in industry as REMIND variables
 #'
 #' @md
-#' @param last_empirical_year Last year for which empirical data is available.
+#' @param last_empirical_year Last year for which complete empirical data is available.
 #'   Defaults to 2020.
 #' @param scenarios Vector of strings designating the scenario. !!Currently it acts as a filter only, with the actual
 #'  scenarios computed within the function hard-coded into remind_scenarios.
 #' @importFrom assertr assert not_na verify
-#' @importFrom dplyr anti_join arrange as_tibble between bind_rows case_when
+#' @importFrom dplyr anti_join as_tibble between bind_rows case_when
 #'   distinct filter first full_join group_by inner_join left_join
-#'   matches mutate n pull rename right_join select semi_join summarise ungroup
-#' @importFrom quitte as.quitte cartesian character.data.frame
+#'   matches mutate n rename right_join select semi_join summarise ungroup
+#' @importFrom quitte character.data.frame
 #'   interpolate_missing_periods interpolate_missing_periods_ madrat_mule
-#'   magclass_to_tibble overwrite seq_range
+#'   overwrite seq_range
 #' @importFrom tibble tribble
 #' @importFrom tidyr complete expand_grid extract nesting pivot_longer
 #'   pivot_wider replace_na separate unite
-#' @importFrom magclass getNames<- getItems getSets mselect add_dimension
+#' @importFrom magclass getNames getNames<- mselect
 #' @importFrom tidyselect all_of
 #' @importFrom mrcommonsenergy toolGetIEAYear
 #' @author Michaja Pehl
@@ -43,7 +43,7 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
   # Check if all the scenarios are available.
   if (!all(scenarios %in% c(remind_scenarios, "SSP2_NAV_all"))) {
     stop(paste("The",
-               paste(scenarios[! scenarios %in% c(remind_scenarios, "SSP2_NAV_all")], collapse = ", "),
+               paste(scenarios[!scenarios %in% c(remind_scenarios, "SSP2_NAV_all")], collapse = ", "),
                "scenario(s) are not available."))
   }
 
@@ -1047,16 +1047,17 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
   # End Hotfix: recent FE trends scale spec FE
 
   ## replace absurdly high specific energy  ----
-  # (e.g. primary steel NEN after IEA 2021 data update) with EUR averages
-  # (considered peer-countries to NEN – CHE, GRL, ISL, LIE, NOR, SJM).
-
+  # (i.e. primary steel NEN after IEA 2021 data update) with EUR averages
+  # (considered peer-countries to NEN – CHE, GRL, ISL, LIE, NOR, SJM)
+  # these values are very high, because primary steel FE from IEA
+  # is very high compared to very small activity in NEN
   industry_subsectors_specific_energy_eu_average <- industry_subsectors_specific_energy %>%
     filter("steel_primary" == .data$subsector,
            .data$region %in% c("DEU", "ECE", "ECS", "ENC", "ESC", "ESW", "EWN", "FRA", "UKI")) %>%
     group_by(.data$scenario, .data$year, .data$subsector) %>%
     summarise(specific.energy = mean(.data$specific.energy), .groups = "drop")
 
-  # save overwritten historic values so they can be used to undo the following corrections later
+  # save overwritten historic values so to undo the following corrections later
   industry_subsectors_specific_energy_replaced <- industry_subsectors_specific_energy %>%
     filter(.data$subsector == "steel_primary", .data$specific.energy > 100, .data$region == "NEN")
 
@@ -1335,8 +1336,9 @@ calcFeDemandIndustry <- function(scenarios, last_empirical_year = 2020) {
   # prepare output ----
 
   # Add SSP2_NAV_all as duplicate of SSP2, if required.
+
   if ("SSP2_NAV_all" %in% scenarios) {
-    remind <- mbind(remind, setItems(remind[, , "SSP2"], 3.1, "SSP2_NAV_all"))
+    remind <- mbind(remind, magclass::setItems(remind[, , "SSP2"], 3.1, "SSP2_NAV_all"))
   }
 
   # Filter by scenario
